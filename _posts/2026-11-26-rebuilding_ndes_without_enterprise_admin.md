@@ -149,3 +149,19 @@ The capture kit, the migration script and a SCEP enrolment tester are on GitHub 
 [gmsa]: https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/manage/group-managed-service-accounts/group-managed-service-accounts/group-managed-service-accounts-overview
 [kds]: https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/manage/group-managed-service-accounts/group-managed-service-accounts/create-the-key-distribution-services-kds-root-key
 [apppool]: https://learn.microsoft.com/en-us/iis/manage/configuring-security/application-pool-identities
+
+## Further reading
+
+These are the guides I read while working through this, in rough order of how useful each was for the problem I was actually solving.
+
+* **Installing the Network Device Enrollment Service without Enterprise Administrator permissions** — [Uwe Gradenegger][gradenegger]. The established prior art, and the closest thing to this post's thesis that predates it. Published in 2020 and still maintained. The method is different from mine: he sets three `SubjectTemplate` values on the CA with `certutil`, then configures NDES by hand instead of letting the wizard run. Worth reading for the same reason this post exists — it argues NDES should not sit in Tier-0, and that the wizard's privilege requirement is a limitation of the wizard rather than of the product. If you want the manual, no-automation route, that is the article.
+* **NDES/SCEP Deployment — The Ultimate Guide** — [mosnotes][mosnotes]. The most thorough step-by-step walkthrough I found: CA preparation, role deployment, high availability, publishing through Entra application proxy, and a troubleshooting section that covers failures this post touches on only briefly. It is also a useful illustration of how widely the Enterprise Admin requirement is repeated — its prerequisites table lists it as mandatory — which is exactly the assumption I set out to test rather than accept. Read it for the deployment detail, and treat the privilege assumption as the thing worth questioning.
+* **Install the Network Device Enrollment Services role** — [Microsoft Learn][msndes]. The official procedure. Short, and it is where the "run the wizard as an Enterprise Admin" instruction originates, so it is worth seeing what it does and does not say.
+* **Enterprise CA installation and configuration with Windows Server** — [RDR-IT][rdrit]. Not about NDES at all, but you cannot test any of this without an Enterprise CA underneath it, and this is the clearest walkthrough of standing one up with the templates, permissions and CRL configuration that the SCEP side depends on.
+* **NDES test tool** — [xdot509][ndestest] (archived). A SCEP test tool from before I wrote my own. If you would rather use an existing one than the script in the repository, this is the one to look at; the archive copy is what remains of the original post.
+
+[gradenegger]: https://www.gradenegger.eu/en/install-network-device-enrollment-service-ndes-without-enterprise-administrator-permissions/
+[mosnotes]: https://mosnotes.com/2023/01/12/microsoft-ndes-scep-deploument-the-ultimate-guide/
+[msndes]: https://learn.microsoft.com/en-us/windows/security/identity-protection/hello-for-business/hello-hybrid-aadj-sso-cert#install-the-network-device-enrollment-services-role
+[rdrit]: https://rdr-it.com/en/enterprise-ca-installation-and-configuration-with-windows-server/
+[ndestest]: https://web.archive.org/web/20210228180502/https://xdot509.blog/2020/10/16/ndes-test-tool/
