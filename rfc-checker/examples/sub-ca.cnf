@@ -1,0 +1,1078 @@
+###############################################################################
+# sub-ca.cnf - OpenSSL 4.1.x Subordinate (Issuing) CA master reference
+###############################################################################
+# Role:
+#   1. Build this Sub-CA's key and CSR from [req] + [sub_ca_dn] +
+#      [v3_sub_ca_req]; the Root CA signs that CSR with [v3_sub_ca].
+#   2. Once signed, act as the issuing CA (via [CA_default]) and sign leaf CSRs
+#      with the leaf certificate profile in [v3_leaf]; optionally generate this
+#      CA's CRL using [crl_ext].
+#
+# Tested with: OpenSSL 4.1.1.
+#
+# ACTIVE-BY-DEFAULT = the minimum safe set only. Every optional directive or
+# extension is commented out. Uncomment ONE example at a time: a later entry
+# with the same name in a section silently overrides an earlier one.
+#
+# Syntax quick reference (see config(5)):
+#   [section]                 start a named section
+#   name = value              assignment; repeated unqualified names: last wins
+#   1.OU = value              numeric prefix before "." repeats a DN field
+#   $var, ${section::var}     variable expansion; $ENV::NAME reads environment
+#   "value", 'value'          quote values containing #, spaces, special chars
+#   value \                   trailing backslash continues the value next line
+#   # comment                 rest of line ignored (quote a literal # in a value)
+#   .include ./file.cnf       include another config file (no "=" required)
+#   .pragma abspath:on        require absolute .include paths (also dollarid,
+#                             includedir; see config(5))
+#
+# OID registration in the unnamed/default section (here, before [req]) happens
+# early enough for DN and extension names in this file to resolve.
+#
+# ============================================================================
+# OPTION SEMANTICS AND VALUE FORMATS
+# ============================================================================
+# WHAT "critical" MEANS
+#   Every X.509 extension is encoded as:
+#       Extension ::= SEQUENCE { extnID OBJECT IDENTIFIER,
+#                                critical BOOLEAN DEFAULT FALSE,
+#                                extnValue OCTET STRING }
+#   "critical," at the start of an extension line sets that BOOLEAN to TRUE;
+#   omitting it leaves FALSE. It does not strengthen the extension or change
+#   its payload; it controls what a relying party does when it does not
+#   understand the extension. RFC 5280 §4.2:
+#   * A system MUST reject a certificate/CRL containing a critical extension it
+#     does not recognise, or recognises but cannot process.
+#   * It MAY ignore an unrecognised non-critical extension.
+#   Mark an extension critical only when ignoring it could change a trust
+#   decision and validators are expected to support it. Several RFCs require
+#   or forbid criticality for specific extensions; notes below cite them.
+#   Marking everything critical breaks interoperability. Format:
+#       name = critical, VALUE[, VALUE...]     (critical)
+#       name = VALUE                           (non-critical)
+#   "critical" is a prefix, not part of the extension value.
+#
+# STRUCTURED (NON-TEXT) VALUE FORMATS
+#   * GeneralName types used by SAN/IAN/AIA/SIA/CRLDP/nameConstraints:
+#       DNS:www.example.com        dNSName (IA5String). No scheme or port.
+#                                  Wildcards are a TLS convention, not RFC 5280.
+#       IP:192.0.2.10              iPAddress (OCTET STRING): exactly 4 bytes
+#                                  IPv4 or 16 bytes IPv6 (e.g. 2001:db8::1).
+#       email:ops@example.com      rfc822Name (IA5String), "local@domain".
+#       URI:https://example.com/   uniformResourceIdentifier (IA5String).
+#       RID:1.2.3.4                registeredID (OBJECT IDENTIFIER), numeric
+#                                  or an alias from [oid_section].
+#       dirName:sec_name           directoryName; sec_name is a config section
+#                                  containing a DN (C/O/OU/CN...), not text.
+#       otherName:oid;FORMAT:value OtherName ::= SEQUENCE { type-id OID,
+#                                  value [0] EXPLICIT ANY DEFINED BY type-id }.
+#                                  Two separators: ":" after otherName, ";" between
+#                                  the registered OID and the ASN.1 expression,
+#                                  then ":" between the ASN.1 type and its text.
+#                                  e.g. otherName:1.3.6.1.4.1.32473.8.1;UTF8:Example
+#                                  UTF8 is an ASN.1 type (ASN1_generate_nconf),
+#                                  not a character-set label. Because ";" is the
+#                                  field separator for OtherName, do not mix it
+#                                  carelessly with comma-separated entries; use
+#                                  long-form numbered keys in a @section when
+#                                  values contain commas.
+#       email:copy                 OpenSSL action copying emailAddress from the
+#                                  subject DN. (email:move is documented in 4.1
+#                                  but fails in 4.1.1; do not use it.)
+#   * Other punctuation-heavy forms:
+#       AIA/SIA:   accessMethod;GeneralName, accessMethod;GeneralName
+#                  e.g. OCSP;URI:http://ocsp.example.com/,caIssuers;URI:http://ca.example.com/ca.crt
+#       nameConstraints: permitted;TYPE:value, excluded;TYPE:value
+#                  e.g. permitted;DNS:example.com, excluded;IP:192.0.2.0/255.255.255.0
+#                  IP is address/mask (8 bytes IPv4 or 32 bytes IPv6), not "/24".
+#       crlDistributionPoints section:
+#                  fullname = URI:http://crl.example.com/sub-ca.crl
+#                  reasons = keyCompromise, CACompromise
+#                  relativename = dn_section_name   (value is a section with a DN)
+#       certificatePolicies: 1.2.3.4, 1.2.3.5, @policy_section
+#                  CPS.1 = https://ca.example.com/cps   (IA5String URI)
+#                  userNotice.1 = @notice_section; explicitText = "UTF8:text"
+#       ASN1 generators: UTF8, IA5, PRINTABLE, T61, BMP, OCTET, INTEGER, BOOLEAN,
+#                  OID, SEQUENCE:<section>, etc. DER:<hex> bypasses the grammar.
+#       Quotes: "..." protects #, spaces and commas from the config parser.
+#   * What OpenSSL DER-encodes:
+#       basicConstraints -> SEQUENCE { BOOLEAN cA DEFAULT FALSE, INTEGER pathlen OPTIONAL }
+#       keyUsage         -> BIT STRING bits 0..8 (digitalSignature..decipherOnly)
+#       EKU              -> SEQUENCE OF OBJECT IDENTIFIER
+#       certificatePolicies -> SEQUENCE OF PolicyInformation
+#   * CSR vs certificate: [v3_sub_ca_req] and [v3_leaf_req]-style sections in
+#     a CSR are only requested extensions. The CA's [v3_sub_ca]/[v3_leaf] in
+#     ca config is what gets signed (unless copy_extensions is enabled).
+#   RFC compliance is a property of the signed DER certificate/CRL, not of this
+#   text file. The active defaults are the minimum profile this project tests.
+# ============================================================================
+
+oid_section = oid_section
+# oid_file = ./sub-ca-oids.txt
+# .include ./sub-ca-oids.cnf
+# .pragma abspath:on
+# .pragma includedir:/absolute/default/directory
+
+# -----------------------------------------------------------------------------
+# Extra OID aliases: alias = numeric OID. 1.3.6.1.4.1.32473 is reserved for
+# documentation/examples (RFC 5612); use an OID you own in real deployments.
+# -----------------------------------------------------------------------------
+[oid_section]
+# exampleRoot = 1.3.6.1.4.1.32473
+# exampleDnAttr = ${exampleRoot}.1.1
+# examplePolicy = ${exampleRoot}.2.1
+# exampleExt = ${exampleRoot}.3.1
+# exampleSeqExt = ${exampleRoot}.3.2
+# exampleOtherName = ${exampleRoot}.8.1
+
+###############################################################################
+# Sub-CA certificate request settings (create the CSR that the Root signs)
+###############################################################################
+[req]
+# Active essentials for the Sub-CA CSR:
+prompt = no
+utf8 = yes
+string_mask = utf8only
+default_md = sha384
+distinguished_name = sub_ca_dn
+req_extensions = v3_sub_ca_req
+
+# --- Optional [req] directives ------------------------------------------------
+# default_bits: RSA size used by "-newkey rsa" (or default keygen). Examples:
+# 2048, 3072, 4096. Ignored when -key is supplied or genpkey is used.
+# default_bits = 3072
+#
+# default_keyfile: output path for a key newly generated by req when -keyout is
+# omitted. Examples: pki/sub-ca/private/sub-ca.key, subca.key, privkey.pem.
+# default_keyfile = pki/sub-ca/private/sub-ca.key
+#
+# input_password: passphrase for an existing encrypted private key. Prefer an
+# environment variable or -passin file: over a literal value in the file.
+# Examples: $ENV::SUB_CA_KEY_PASSWORD, file:./private/sub-ca.pass, changeit.
+# input_password = $ENV::SUB_CA_KEY_PASSWORD
+# input_password = changeit
+#
+# output_password: passphrase used when req generates a new encrypted key.
+# Examples: $ENV::SUB_CA_KEY_PASSWORD, changeit.
+# output_password = $ENV::SUB_CA_KEY_PASSWORD
+# output_password = changeit
+#
+# oid_file / oid_section: in OpenSSL 4.1.1 these are read from the default
+# (unnamed) section at the top of this file, not from [req]; examples are there.
+#
+# RANDFILE: legacy random-state file (not needed by the CSPRNG).
+# RANDFILE = pki/sub-ca/private/.rand
+#
+# encrypt_key: no writes a newly generated key without encryption; yes requests
+# encryption. encrypt_rsa_key is the legacy alias. Values: yes | no.
+# encrypt_key = no
+# encrypt_rsa_key = no
+#
+# attributes: CSR attributes section ([req_attributes] below).
+# attributes = req_attributes
+#
+# x509_extensions: only needed if you self-sign this Sub-CA for a local test
+# with "req -x509" (reusing the request profile; the Root adds AKI in
+# production using [v3_sub_ca] in root-ca.cnf).
+# x509_extensions = v3_sub_ca_req
+#
+# prompt: no reads DN values directly from [sub_ca_dn]; yes uses prompt/default
+# format. Values: yes | no.
+# prompt = yes
+#
+# utf8: yes interprets DN input as UTF-8; no treats it as ASCII. Values: yes | no.
+# utf8 = no
+#
+# string_mask: utf8only (active, PKIX default) | pkix (not T61) | nombstr (no
+# BMP/UTF8) | default (any type).
+# string_mask = pkix
+# string_mask = nombstr
+# string_mask = default
+#
+# default_md: digest for the CSR signature. Examples: sha256, sha384 (active),
+# sha512, sha3-256, sha3-384. Ignored by EdDSA/ML-DSA/SLH-DSA keys.
+# default_md = sha256
+# default_md = sha512
+
+# -----------------------------------------------------------------------------
+# Sub-CA subject DN (prompt = no format). Active: C, O, CN. The Root policy
+# requires countryName and organizationName to match the Root DN and commonName
+# to be supplied; OU and other fields are optional.
+# WHAT/FORMAT: an X.500 Name is RDNSequence ::= SEQUENCE OF SET OF
+# AttributeTypeAndValue { type OID, value ANY }. Each line is name = value;
+# names are known OID aliases or aliases from default-section [oid_section].
+# OpenSSL encodes values per string_mask (utf8only -> UTF8String; C is always
+# PrintableString exactly 2 chars; emailAddress/DC are IA5String). Quote values
+# with leading/trailing spaces, commas, or '#'. Repeat attributes with numbered
+# prefixes 1.OU, 2.OU (plain repeated OU overwrites). prompt = yes switches to
+# the *_default/_min/_max prompt form at the bottom. WHY: DN identifies the
+# issuing CA; matching C/O onto the Root is required by policy_sub_ca.
+# -----------------------------------------------------------------------------
+[sub_ca_dn]
+C = US
+O = Example Corporation
+CN = Example.com Issuing CA
+
+# stateOrProvinceName (ST): e.g. Example State, California, New South Wales
+# ST = Example State
+# localityName (L): e.g. Example City, London, Sydney
+# L = Example City
+# organizationalUnitName (OU): repeat with numeric prefixes 1., 2., ...
+# OU = Example PKI
+# 1.OU = Example Issuing PKI
+# 2.OU = Example TLS
+# emailAddress: e.g. issuing-ca@example.com
+# emailAddress = issuing-ca@example.com
+# serialNumber: e.g. ISSUING-2026-001, 123456789
+# serialNumber = ISSUING-2026-001
+# domainComponent (DC): single example, or repeat with numbered prefixes
+# (1.DC, 2.DC, ...). Examples: DC=example; 1.DC=example + 2.DC=com.
+# DC = example
+# 1.DC = example
+# 2.DC = com
+# userId (UID): e.g. sub-ca, jdoe.
+# UID = sub-ca
+# givenName, surname, initials, generationQualifier: personal name fields.
+# givenName = Jane
+# surname = Doe
+# initials = JD
+# generationQualifier = III
+# title: e.g. Issuing CA Administrator, PKI Manager
+# title = Issuing CA Administrator
+# description: e.g. TLS issuing CA for example.com
+# description = TLS issuing CA for example.com
+# name: e.g. Example Issuing Authority
+# name = Example Issuing Authority
+# pseudonym: e.g. example-issuing-ca
+# pseudonym = example-issuing-ca
+# dnQualifier: e.g. issuing-2026
+# dnQualifier = issuing-2026
+# businessCategory: e.g. Private Organization, Government Entity
+# businessCategory = Private Organization
+# street: e.g. 1 Example Way
+# street = 1 Example Way
+# postalCode: e.g. 12345, SW1A 1AA
+# postalCode = 12345
+# postalAddress: e.g. 1 Example Way, Example City
+# postalAddress = 1 Example Way, Example City
+# jurisdictionC / jurisdictionST / jurisdictionL: jurisdiction of incorporation.
+# jurisdictionC = US
+# jurisdictionST = Example State
+# jurisdictionL = Example City
+# organizationIdentifier: e.g. NTRUS-EXAMPLE-123
+# organizationIdentifier = NTRUS-EXAMPLE-123
+# x500UniqueIdentifier: e.g. issuing-unique-001
+# x500UniqueIdentifier = issuing-unique-001
+# Custom DN attribute (define its alias under [oid_section] first):
+# exampleDnAttr = Example Issuing Department
+
+# Interactive prompt-mode alternative (set prompt = yes, replace direct fields):
+# countryName = Country Name (2 letter code)
+# countryName_default = US
+# countryName_min = 2
+# countryName_max = 2
+# stateOrProvinceName = State or Province Name
+# stateOrProvinceName_default = Example State
+# organizationName = Organization Name
+# organizationName_default = Example Corporation
+# commonName = Common Name
+# commonName_default = Example.com Issuing CA
+# commonName_max = 64
+# emailAddress = Email Address
+# emailAddress_default = issuing-ca@example.com
+
+# -----------------------------------------------------------------------------
+# Optional PKCS#9 CSR attributes (uncomment attributes = req_attributes above).
+# -----------------------------------------------------------------------------
+[req_attributes]
+# challengePassword: e.g. ExampleChallenge123, correct-horse-battery-staple.
+# challengePassword = ExampleChallenge123
+# unstructuredName: e.g. Example Corporation Issuing PKI.
+# unstructuredName = Example Corporation Issuing PKI
+# unstructuredAddress: e.g. 1 Example Way, Example City.
+# unstructuredAddress = 1 Example Way, Example City
+
+###############################################################################
+# Extensions requested in the Sub-CA CSR (read by Root only if it copies CSR
+# extensions; the trusted profile is [v3_sub_ca] in root-ca.cnf).
+###############################################################################
+[v3_sub_ca_req]
+# ACTIVE SAFE MINIMUM in the CSR:
+# This section is a REQUEST inside sub-ca.csr; the Root applies [v3_sub_ca]
+# from root-ca.cnf unless copy_extensions is enabled. Explanation applies to
+# both: basicConstraints critical CA:TRUE pathlen:0 -> this is a CA that may
+# sign leaves but no further CAs (RFC 5280 §4.2.1.9 requires critical on a
+# certificate-signing CA); keyUsage critical keyCertSign,cRLSign -> key is for
+# signing certificates/CRLs (RFC 5280 §4.2.1.3 SHOULD critical, one or more
+# bits); SKI hash -> identifies this CA's public key (MUST on CA certs,
+# MUST non-critical, RFC 5280 §4.2.1.2). AKI is absent here because a CSR has
+# no issuer yet; the Root's final cert template adds AKI keyid.
+basicConstraints = critical, CA:TRUE, pathlen:0
+keyUsage = critical, keyCertSign, cRLSign
+subjectKeyIdentifier = hash
+
+# --- basicConstraints ---------------------------------------------------------
+# WHAT/WHY: marks this request as a CA and limits intermediate CA depth below
+# it (pathlen:0 = may sign leaves only; 1 = one more CA level below).
+# FORMAT: [critical,] CA:TRUE|FALSE[, pathlen:N]; SEQUENCE { cA BOOLEAN,
+# pathlen INTEGER OPTIONAL }; pathlen legal only with CA:TRUE and keyCertSign.
+# RFC 5280 §4.2.1.9: CA certs used to validate signatures MUST include this
+# extension and MUST mark it critical; pathlen only with cA + keyCertSign.
+# Examples:
+# basicConstraints = critical, CA:TRUE, pathlen:1
+# basicConstraints = critical, CA:TRUE, pathlen:2
+# basicConstraints = CA:TRUE
+# basicConstraints = critical, @sub_ca_bc_long
+#
+# [sub_ca_bc_long]
+# CA = TRUE
+# pathlen = 0
+
+# --- keyUsage -----------------------------------------------------------------
+# WHAT/WHY: BIT STRING of permitted key operations. CA keys need keyCertSign
+# (sign certs) and usually cRLSign (sign CRLs); digitalSignature is for other
+# signatures (not certs/CRLs). Bit order: digitalSignature(0), nonRepudiation/
+# contentCommitment(1), keyEncipherment(2), dataEncipherment(3), keyAgreement(4),
+# keyCertSign(5), cRLSign(6), encipherOnly(7), decipherOnly(8). encipherOnly/
+# decipherOnly require keyAgreement. RFC 5280 §4.2.1.3: at least one bit set;
+# SHOULD critical; keyCertSign only if basicConstraints CA:TRUE; encipherOnly/
+# decipherOnly only with keyAgreement. Examples:
+# keyUsage = critical, keyCertSign, cRLSign
+# keyUsage = critical, digitalSignature, keyCertSign, cRLSign
+# keyUsage = keyCertSign, cRLSign
+
+# --- extendedKeyUsage ---------------------------------------------------------
+# WHAT/WHY: optional SEQUENCE OF OID purpose restriction on the CA and certs
+# below it. Names/OIDs: serverAuth, clientAuth, codeSigning, emailProtection,
+# timeStamping, OCSPSigning, ipsecIKE, msCodeInd, msCodeCom, msCTLSign, msEFS,
+# or numeric OID; anyExtendedKeyUsage = 2.5.29.37.0. FORMAT: [critical,]
+# nameOrOID, ... RFC 5280 §4.2.1.12: MAY be critical or non-critical; SHOULD
+# NOT be critical if anyEKU present; if present, only listed purposes allowed.
+# extendedKeyUsage = serverAuth, clientAuth
+# extendedKeyUsage = OCSPSigning
+# extendedKeyUsage = critical, emailProtection, codeSigning
+
+# --- subjectKeyIdentifier -----------------------------------------------------
+# WHAT/WHY: hash = 20-byte SHA-1 of subjectPublicKey (OCTET STRING), the value
+# child AKIs point to; none omits; literal hex bytes are strongly discouraged.
+# RFC 5280 §4.2.1.2: MUST on CA certs, SHOULD on leaves, MUST non-critical.
+# subjectKeyIdentifier = hash
+# subjectKeyIdentifier = none
+# subjectKeyIdentifier = 00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33
+
+# --- subjectAltName (SAN) -----------------------------------------------------
+# WHAT/WHY: GeneralNames binding alternative names (DNS, IP, email, URI, RID,
+# dirName, otherName) to this CA. FORMAT: short comma list or @section with
+# numbered keys DNS.1, DNS.2, IP.1, URI.1, RID.1, otherName.1; otherName uses
+# ":" then OID ";" ASN1-type ":" value, e.g. otherName:1.3.6.1.4.1.32473.8.1;UTF8:Example.
+# IP is 4 bytes IPv4 or 16 bytes IPv6; RID numeric OID; dirName section is a DN.
+# RFC 5280 §4.2.1.6: nonempty GeneralNames; critical only if subject empty,
+# otherwise SHOULD non-critical.
+# subjectAltName = DNS:issuing.example.com, DNS:ca.example.com
+# subjectAltName = DNS:issuing.example.com, IP:192.0.2.2, email:issuing-ca@example.com, URI:https://ca.example.com/
+# subjectAltName = @sub_ca_alt_names
+#
+# [sub_ca_alt_names]
+# DNS.1 = issuing.example.com
+# DNS.2 = ca.example.com
+# IP.1 = 192.0.2.2
+# URI.1 = https://ca.example.com/
+
+# --- authorityInfoAccess (AIA) ------------------------------------------------
+# WHAT/WHY: where to fetch this CA's issuer cert (caIssuers) and/or OCSP
+# responses (OCSP). FORMAT: method;location, method;location; location is a
+# GeneralName, usually URI:http://...; other methods caRepository,
+# ad_timestamping, AD_DVCS, or OID. RFC 5280 §4.2.2.1: MUST be non-critical.
+# authorityInfoAccess = caIssuers;URI:http://ca.example.com/root-ca.crt
+# authorityInfoAccess = OCSP;URI:http://ocsp.example.com/, caIssuers;URI:http://ca.example.com/root-ca.crt
+
+# --- subjectInfoAccess (SIA) --------------------------------------------------
+# WHAT/WHY: locations describing the subject CA (repository, TSA), mirror of
+# AIA. FORMAT: method;location, method;location; caRepository, timeStamping,
+# caIssuers, OCSP or numeric OID. RFC 5280 §4.2.2.2: MUST be non-critical.
+# subjectInfoAccess = caRepository;URI:http://repo.example.com/ca/
+# subjectInfoAccess = caRepository;URI:http://repo.example.com/ca/, timeStamping;URI:http://tsa.example.com/
+
+# --- crlDistributionPoints ----------------------------------------------------
+# WHAT/WHY: where the CRL covering this CA cert can be downloaded. FORMAT:
+# URI:... short form, or SECTION NAME WITHOUT "@" for the long form; in that
+# section fullname = URI:... or relativename = dn_section, optional reasons
+# (keyCompromise, CACompromise, affiliationChanged, superseded,
+# cessationOfOperation, certificateHold, privilegeWithdrawn, AACompromise) and
+# CRLissuer = dirName:section. RFC 5280 §4.2.1.13: SHOULD non-critical; a
+# DistributionPoint cannot be reasons-only; cRLIssuer omitted when issuer ==
+# CRL issuer; SHOULD include LDAP/HTTP URI; SHOULD NOT use relativename.
+# crlDistributionPoints = URI:http://crl.example.com/root-ca.crl
+# crlDistributionPoints = URI:http://crl1.example.com/sub-ca.crl, URI:http://crl2.example.com/sub-ca.crl
+# crlDistributionPoints = critical, sub_ca_crldp_section
+#
+# [sub_ca_crldp_section]
+# fullname = URI:http://crl.example.com/root-ca.crl
+# reasons = keyCompromise, CACompromise
+
+# --- freshestCRL --------------------------------------------------------------
+# WHAT/WHY: points to the delta CRL for this CA cert. FORMAT: same as
+# crlDistributionPoints (section reference without "@"). RFC 5280 §4.2.1.15:
+# MUST be marked non-critical; MUST NOT appear in a delta CRL.
+# freshestCRL = URI:http://crl.example.com/sub-ca-delta.crl
+# freshestCRL = URI:http://crl1.example.com/sub-ca-delta.crl, URI:http://crl2.example.com/sub-ca-delta.crl
+# freshestCRL = critical, sub_ca_freshest_section
+#
+# [sub_ca_freshest_section]
+# fullname = URI:http://crl.example.com/sub-ca-delta.crl
+# reasons = keyCompromise, CACompromise
+
+# --- certificatePolicies ------------------------------------------------------
+# WHAT/WHY: policy OIDs under which this CA is issued; optional CPS URI and
+# userNotice qualifiers. FORMAT: OID[, OID...] or [ia5org,] OID, @policy_section;
+# section has policyIdentifier = OID, CPS.n = URI, userNotice.n = @notice;
+# notice has explicitText = "UTF8:text" (max 200 chars), organization +
+# noticeNumbers together. RFC 5280 §4.2.1.4 / RFC 6818 §3: OIDs unique; MAY be
+# critical or non-critical; SHOULD use UTF8String explicitText and MUST NOT use
+# IA5String; noticeRef SHOULD only be in end-entity certs.
+# certificatePolicies = 1.3.6.1.4.1.32473.2.1, 1.3.6.1.4.1.32473.2.2
+# certificatePolicies = ia5org, 1.3.6.1.4.1.32473.2.1, @sub_ca_policy_section
+#
+# [sub_ca_policy_section]
+# policyIdentifier = 1.3.6.1.4.1.32473.2.1
+# CPS.1 = https://ca.example.com/cps
+# userNotice.1 = @sub_ca_policy_notice
+#
+# [sub_ca_policy_notice]
+# explicitText = "UTF8:For example.com PKI use only."
+# organization = "Example Corporation"
+# noticeNumbers = 1, 2
+
+# --- nameConstraints ----------------------------------------------------------
+# WHAT/WHY: permitted/excluded DNS/email/URI/IP/dirName namespace below this
+# CA. FORMAT: permitted;DNS:example.com, excluded;IP:192.0.2.0/255.255.255.0
+# (address/mask, not /24; IPv6 mask 32 hex digits) and dirName:section.
+# RFC 5280 §4.2.1.10: CA certs only; MUST be CRITICAL; MUST NOT be empty;
+# minimum must be zero and maximum absent; SHOULD NOT constrain x400/ediParty/
+# registeredID.
+# nameConstraints = critical, permitted;DNS:example.com, excluded;DNS:internal.example.com
+# nameConstraints = critical, permitted;IP:192.0.2.0/255.255.255.0, permitted;IP:2001:db8::/ffff:ffff:ffff:ffff::
+# nameConstraints = permitted;email:.example.com, excluded;email:.invalid
+
+# --- policyConstraints / policyMappings / inhibitAnyPolicy --------------------
+#   policyConstraints = [critical,] requireExplicitPolicy:N|inhibitPolicyMapping:N
+#     (N>=0, at least one; MUST be critical; MUST NOT be empty; RFC 5280 §4.2.1.11)
+#   policyMappings = issuerOID:subjectOID[, issuerOID:subjectOID...] (CA only;
+#     SHOULD critical; MUST NOT map to/from anyPolicy; issuer OIDs SHOULD appear
+#     in certificatePolicies; RFC 5280 §4.2.1.5)
+#   inhibitAnyPolicy = [critical,] N (N>=0; MUST be critical; RFC 5280 §4.2.1.14)
+# policyConstraints = critical, requireExplicitPolicy:0, inhibitPolicyMapping:1
+# policyConstraints = requireExplicitPolicy:3
+# policyMappings = 1.3.6.1.4.1.32473.2.1:1.3.6.1.4.1.32473.2.2
+# policyMappings = 1.3.6.1.4.1.32473.2.1:1.3.6.1.4.1.32473.2.2, 1.3.6.1.4.1.32473.2.3:1.3.6.1.4.1.32473.2.4
+# inhibitAnyPolicy = 0
+
+# --- TLS Feature (must-staple) ------------------------------------------------
+# WHAT/WHY: SEQUENCE OF INTEGER TLS ExtensionType IDs a server must support;
+# status_request = 5 (Must-Staple OCSP), status_request_v2 = 17, or 0..65535.
+# FORMAT: tlsfeature = [critical? no] nameOrNumber[, ...]. RFC 7633 §3: SHOULD
+# NOT be marked critical (legacy clients reject); normally for TLS leaves.
+# tlsfeature = status_request
+# tlsfeature = status_request_v2
+# tlsfeature = 5
+
+# --- Proxy certificate information (RFC 3820, proxy certs only) ---------------
+# WHAT/FORMAT: language:OID|name (id-ppl-inheritAll / id-ppl-independent or
+# custom OID), optional pathlen:N (>=0), optional policy:text:|hex:|file:
+# (policy forbidden for the two standard languages). RFC 3820 §3.8: proxy cert
+# MUST mark this CRITICAL; non-proxy certs MUST NOT include it.
+# proxyCertInfo = critical, language:id-ppl-inheritAll
+# proxyCertInfo = critical, language:id-ppl-inheritAll, pathlen:0
+
+# --- Deprecated Netscape extensions -------------------------------------------
+# WHAT/WHY/FORMAT: pre-standard OIDs 2.16.840.1.113730.1.*; IA5String display
+# fields and nsCertType bit flags (sslCA, emailCA, objCA, server, client,
+# email, objsign, reserved). Not RFC-defined; prefer standard BC/KU/EKU.
+# nsComment = "Example.com Issuing CA"
+# nsCertType = sslCA, emailCA
+# nsBaseUrl = https://ca.example.com/
+# nsCaPolicyUrl = https://ca.example.com/cp.html
+
+# --- Arbitrary / private extensions -------------------------------------------
+# FORMAT: OID = [critical,] ASN1:TYPE:value | ASN1:SEQUENCE:section | DER:hex.
+# DER: is raw extnValue bytes; ASN1 types include UTF8, IA5, PRINTABLE, BMP,
+# OCTET, INTEGER, BOOLEAN, OID, SEQUENCE:<section>. Private critical extensions
+# are rejected by validators that do not know their OID (RFC 5280 §4.2).
+# exampleExt = ASN1:UTF8String:Example issuing CA extension
+# exampleExt = critical, ASN1:UTF8String:Example issuing CA extension
+# 1.3.6.1.4.1.32473.3.3 = DER:0C:07:45:78:61:6D:70:6C:65
+
+###############################################################################
+# Issuing CA database configuration (used once the Root has signed this CA)
+###############################################################################
+[ca]
+default_ca = CA_default
+# OpenSSL 4.1.1 reads these two directly from [ca] (not from [CA_default]).
+# RANDFILE: legacy random-state file (CSPRNG no longer needs it).
+# RANDFILE = pki/sub-ca/private/.rand
+# preserve: yes keeps CSR DN order and fields not listed in the policy.
+# preserve = yes
+
+[CA_default]
+# Active paths: relative to the directory from which you invoke openssl.
+# README creates this tree under ./pki/sub-ca.
+dir = ./pki/sub-ca
+private_key = $dir/private/sub-ca.key
+certificate = $dir/sub-ca.crt
+new_certs_dir = $dir/newcerts
+database = $dir/index.txt
+serial = $dir/serial
+crlnumber = $dir/crlnumber
+crl = $dir/crl.pem
+
+# Default extensions for "openssl ca -config sub-ca.cnf" (signing leaves):
+x509_extensions = v3_leaf
+# Default signature digest for certificates signed by this Sub-CA:
+default_md = sha256
+# Default leaf validity (days). 397 is the common public-TLS maximum; shorten it
+# for internal services if appropriate.
+default_days = 397
+# Default Sub-CA CRL lifetime (days):
+default_crl_days = 30
+# DN policy enforced when this Sub-CA signs leaves:
+policy = policy_leaf
+# Display formatting used when openssl ca shows a certificate for confirmation:
+name_opt = ca_default
+cert_opt = ca_default
+# CRL extension profile. Active because OpenSSL 4.0+ no longer adds AKI
+# automatically; RFC 5280 §5.2.1 requires authorityKeyIdentifier (keyid method)
+# in every CRL, and §5.2.3 requires CRL number (added via crlnumber).
+crl_extensions = crl_ext
+# OID aliases are loaded from the default (unnamed) section at the top.
+
+# --- Optional [CA_default] directives ------------------------------------------
+# certs: legacy directory convention; issued certs are stored in new_certs_dir.
+# certs = $dir/certs
+#
+# default_days: leaf validity in days. Examples: 90, 397 (public TLS), 825,
+# 1825 (5 years). default_days = 90
+#
+# default_startdate / default_enddate: explicit validity bounds instead of
+# default_days; [CC]YYMMDDHHMMSSZ or YYYYMMDDHHMMSSZ. Examples:
+# default_startdate = 20260101000000Z
+# default_enddate = 20360101000000Z
+#
+# default_crl_hours: alternative CRL lifetime in hours. Examples: 12, 24, 168.
+# default_crl_hours = 12
+# default_crl_days = 7
+#
+# default_md: digest for certificates signed by this CA. Examples: sha256
+# (active), sha384, sha512, sha3-256, sha3-384. Ignored by EdDSA/ML-DSA/SLH-DSA.
+# default_md = sha384
+# default_md = sha512
+#
+# preserve: set under [ca] above; OpenSSL 4.1.1 ignores it inside [CA_default].
+#
+# email_in_dn: no removes emailAddress from the issued subject DN (like
+# -noemailDN); yes (default) keeps it. Values: yes | no.
+# email_in_dn = no
+# email_in_dn = yes
+#
+# unique_subject: yes (default) rejects a second valid cert with the same subject;
+# no allows multiple valid certs with the same subject. Values: yes | no.
+# unique_subject = no
+# unique_subject = yes
+#
+# copy_extensions: none (default) ignores CSR extensions; copy copies requested
+# extensions not already set in x509_extensions; copyall replaces matching ones.
+# Use copy with care: fixed basicConstraints/keyUsage in [v3_leaf] prevent a CSR
+# from turning itself into a CA. Values: none | copy | copyall.
+# copy_extensions = none
+# copy_extensions = copy
+# copy_extensions = copyall
+#
+# crl_extensions: active above as crl_ext. Without it OpenSSL 4.1 omits AKI
+# from generated CRLs, violating RFC 5280 §5.2.1. Override with -crlexts.
+#
+# oid_file / oid_section: configured in the default section at the top of this
+# file (OpenSSL 4.1.1 ignores them inside [CA_default]).
+#
+# RANDFILE: set under [ca] above; OpenSSL 4.1.1 ignores it inside [CA_default].
+#
+# name_opt: DN display for confirmation (comma-separated): compat, RFC2253,
+# oneline, multiline, esc_2253, esc_2254, esc_ctrl, esc_msb, use_quote, utf8,
+# ignore_type, show_type, dump_der, dump_nostr, dump_all, dump_unknown,
+# sep_comma_plus, sep_comma_plus_space, sep_semi_plus_space, sep_multiline,
+# dn_rev, nofname, sname, lname, oid, align, space_eq. Examples:
+# name_opt = oneline,esc_2253,esc_ctrl,esc_msb,utf8,sep_comma_plus_space,space_eq,sname
+# name_opt = RFC2253
+# name_opt = multiline,align,lname
+#
+# cert_opt: certificate fields printed for confirmation (comma-separated):
+# ca_default, compatible, no_header, no_version, no_serial, no_signame,
+# no_validity, no_subject, no_issuer, no_pubkey, no_sigdump, no_aux,
+# no_extensions, ext_default, ext_error, ext_parse, ext_dump. Examples:
+# cert_opt = no_header,no_version,no_signame,no_validity,no_subject,no_issuer,no_pubkey,no_sigdump,no_aux
+# cert_opt = no_extensions
+# cert_opt = ext_parse
+# cert_opt = ca_default,no_serial
+#
+# msie_hack was removed from OpenSSL 4.0 command-line options; do not rely on it.
+
+# -----------------------------------------------------------------------------
+# Issuing policy for leaf certificates. Rule values: match = must equal this
+# Sub-CA's DN value; supplied = must be in CSR; optional = kept if present.
+# Unlisted DN fields are dropped unless preserve = yes.
+# -----------------------------------------------------------------------------
+[policy_leaf]
+countryName = match
+stateOrProvinceName = optional
+localityName = optional
+organizationName = match
+organizationalUnitName = optional
+commonName = supplied
+emailAddress = optional
+# More confirmable DN fields (same syntax):
+# serialNumber = optional
+# givenName = optional
+# surname = optional
+# title = optional
+# description = optional
+# DC = optional
+# UID = optional
+# businessCategory = optional
+# postalCode = optional
+# street = optional
+# organizationIdentifier = optional
+# jurisdictionC = optional
+# jurisdictionST = optional
+# jurisdictionL = optional
+
+###############################################################################
+# LEAF CERTIFICATE PROFILE - applied by this Sub-CA when signing a leaf CSR
+###############################################################################
+[v3_leaf]
+# ACTIVE SAFE MINIMUM FOR A TLS SERVER LEAF:
+#   basicConstraints critical CA:FALSE -> not a CA. RFC 5280 §4.2.1.9: end-entity
+#       certs MAY include CA:FALSE and it MAY be critical; critical CA:FALSE
+#       prevents misuse as a CA even by older validators.
+#   keyUsage critical digitalSignature -> key signs TLS handshakes (works for
+#       ECDSA, RSA with ECDHE, ML-DSA, SLH-DSA, hybrid signing keys). For
+#       legacy RSA key transport also add keyEncipherment (see examples).
+#       RFC 5280 §4.2.1.3: SHOULD be critical; at least one bit set.
+#   extendedKeyUsage serverAuth -> TLS server authentication only. RFC 5280
+#       §4.2.1.12: MAY be critical or non-critical; restrict to listed purposes.
+#   subjectAltName = DNS:www.example.com, DNS:example.com -> two dNSName
+#       GeneralNames; clients match these. Multiple SANs may be comma-separated
+#       (short) or numbered .1/.2 in an @section (long).
+#   subjectKeyIdentifier hash -> SHA-1 of subjectPublicKey; RFC 5280 §4.2.1.2:
+#       SHOULD appear in end-entity certs, MUST be non-critical.
+#   authorityKeyIdentifier keyid, issuer:always -> issuer keyid (from Sub-CA
+#       SKI) plus issuer DN/serial; RFC 5280 §4.2.1.1: keyid MUST be in issued
+#       certs, MUST be non-critical; issuer:always guarantees issuer+serial.
+basicConstraints = critical, CA:FALSE
+keyUsage = critical, digitalSignature
+extendedKeyUsage = serverAuth
+subjectAltName = DNS:www.example.com, DNS:example.com
+subjectKeyIdentifier = hash
+authorityKeyIdentifier = keyid, issuer:always
+
+# --- basicConstraints ---------------------------------------------------------
+# WHAT/WHY: end-entity certificates must not be usable to verify other
+# certificates. CA:FALSE says that explicitly (absent also means not a CA, but
+# an explicit critical CA:FALSE is unambiguous). pathlen is illegal with FALSE.
+# FORMAT: [critical,] CA:TRUE|FALSE[, pathlen:N]; ASN.1 SEQUENCE { BOOLEAN cA,
+# INTEGER pathlen OPTIONAL }. RFC 5280 §4.2.1.9: MAY be critical or non-critical
+# on end-entity certs; CA:TRUE is for CAs (and then MUST be critical when used
+# to sign certs). Examples:
+# basicConstraints = CA:FALSE
+# basicConstraints = critical, CA:FALSE
+# basicConstraints = critical, CA:TRUE, pathlen:0
+# basicConstraints = critical, @leaf_bc_long
+#
+# [leaf_bc_long]
+# CA = FALSE
+
+# --- keyUsage -----------------------------------------------------------------
+# WHAT: a BIT STRING of allowed key operations, in bit order:
+#   digitalSignature(0) = signatures other than cert/CRL (TLS handshake, etc.)
+#   nonRepudiation / contentCommitment(1) = content commitment (e.g. S/MIME)
+#   keyEncipherment(2) = RSA key transport (legacy TLS)
+#   dataEncipherment(3) = encrypt user data directly
+#   keyAgreement(4) = static DH/ECDH key agreement (not ECDHE)
+#   keyCertSign(5), cRLSign(6) = certificate/CRL signing (CA only)
+#   encipherOnly(7), decipherOnly(8) = only with keyAgreement, restrict use
+# WHY: choose bits consistent with the algorithm and protocol. Most TLS leaves
+# use digitalSignature (ECDSA/EdDSA/ML-DSA/SLH-DSA/hybrid/RSA-ECDHE); add
+# keyEncipherment only for legacy RSA key transport. Setting irrelevant bits
+# misstates what the key may do.
+# FORMAT: keyUsage = [critical,] name[, name...]; named BIT STRING (MSB-first).
+# RFC: RFC 5280 §4.2.1.3: SHOULD be critical; at least one bit MUST be set;
+# keyCertSign requires basicConstraints CA:TRUE; encipherOnly/decipherOnly only
+# with keyAgreement. KU and EKU must both be consistent with the use.
+# Examples:
+# keyUsage = critical, digitalSignature
+# keyUsage = critical, digitalSignature, keyEncipherment
+# keyUsage = critical, digitalSignature, nonRepudiation
+# keyUsage = digitalSignature, contentCommitment
+# keyUsage = critical, keyAgreement, encipherOnly, decipherOnly
+# keyUsage = critical, digitalSignature, keyEncipherment, dataEncipherment, keyAgreement
+
+# --- extendedKeyUsage (EKU) ---------------------------------------------------
+# WHAT: SEQUENCE OF OID allowed purposes. Known names/OIDs: serverAuth
+# 1.3.6.1.5.5.7.3.1, clientAuth .2, codeSigning .3, emailProtection .4,
+# timeStamping .8, OCSPSigning .9, ipsecIKE .17, msCodeInd/msCodeCom/msCTLSign/
+# msEFS, anyExtendedKeyUsage 2.5.29.37.0, or numeric OID.
+# WHY: says what the key/cert is for (TLS server vs client, code signing, email,
+# time stamping, OCSP responder). A TLS server needs serverAuth; a client cert
+# clientAuth; OCSP responder OCSPSigning; time-stamping TSA timeStamping.
+# FORMAT: extendedKeyUsage = [critical,] nameOrOID[, nameOrOID...]
+# RFC 5280 §4.2.1.12: MAY be critical/non-critical; if present only listed
+# purposes; SHOULD NOT be critical when anyEKU present; applications intersect
+# with keyUsage. Examples:
+# extendedKeyUsage = serverAuth
+# extendedKeyUsage = serverAuth, clientAuth
+# extendedKeyUsage = clientAuth
+# extendedKeyUsage = critical, codeSigning, 1.3.6.1.4.1.32473.4.1
+# extendedKeyUsage = emailProtection
+# extendedKeyUsage = timeStamping
+# extendedKeyUsage = OCSPSigning
+# extendedKeyUsage = ipsecIKE
+# extendedKeyUsage = msCodeInd
+# extendedKeyUsage = msCodeCom
+# extendedKeyUsage = msCTLSign
+# extendedKeyUsage = msEFS
+
+# --- subjectKeyIdentifier (SKI) ----------------------------------------------
+# WHAT/FORMAT: hash = SHA-1(subjectPublicKey) in an OCTET STRING (recommended);
+# none = omit; hex bytes = literal keyIdentifier (colon-separated or contiguous;
+# strongly discouraged). WHY: lets children/CRLs reference this key. RFC 5280
+# §4.2.1.2: SHOULD appear in end-entity certs; MUST be non-critical.
+# subjectKeyIdentifier = hash
+# subjectKeyIdentifier = none
+# subjectKeyIdentifier = 00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33
+# subjectKeyIdentifier = 00112233445566778899AABBCCDDEEFF00112233
+
+# --- authorityKeyIdentifier (AKI) --------------------------------------------
+# WHAT: keyid = issuer key identifier (issuer's SKI); issuer = issuer DN +
+# serial number; qualifiers :always (mandatory; fail if absent) and :nonss (omit
+# when self-signed). Without :always issuer is only a fallback when keyid is
+# absent. FORMAT: keyword[:qualifier][, ...] or none; ASN.1 SEQUENCE of
+# [0] keyIdentifier, [1] authorityCertIssuer, [2] authorityCertSerialNumber
+# (issuer+serial must be paired).
+# WHY: path builders select the right issuer certificate/key, especially during
+# CA key rollover. RFC 5280 §4.2.1.1: keyIdentifier MUST be included by
+# conforming CAs (except self-signed MAY omit AKI); AKI MUST be non-critical.
+# authorityKeyIdentifier = keyid:always, issuer:always
+# authorityKeyIdentifier = keyid:always
+# authorityKeyIdentifier = keyid, issuer
+# authorityKeyIdentifier = keyid, issuer:always
+# authorityKeyIdentifier = keyid, issuer:nonss
+# authorityKeyIdentifier = keyid:nonss, issuer:nonss
+# authorityKeyIdentifier = issuer:always
+# authorityKeyIdentifier = none
+
+# --- subjectAltName (SAN) - the names a TLS client matches -------------------
+# THIS IS WHERE MULTIPLE SANS BELONG ON THE CERTIFICATE.
+# WHAT (GeneralName types and their exact syntax):
+#   DNS:www.example.com        dNSName, IA5String; wildcard only as left-most
+#                              label is a TLS convention (RFC 9525), not core
+#                              RFC 5280 dNSName syntax. No scheme/port/path.
+#   IP:192.0.2.10              iPAddress OCTET STRING: exactly 4 bytes IPv4 or
+#                              16 bytes IPv6 (e.g. IP:2001:db8::10).
+#   email:webmaster@example.com rfc822Name IA5String mailbox (local@domain).
+#   URI:https://www.example.com/ uniformResourceIdentifier IA5String (absolute
+#                              URI; can be URN/SPIFFE etc.).
+#   RID:1.2.3.4                registeredID OBJECT IDENTIFIER (numeric/alias).
+#   dirName:leaf_san_dir       directoryName; the value names a config section
+#                              containing a DN (C/O/OU/CN...).
+#   otherName:oid;FORMAT:text  OtherName ::= SEQUENCE { type-id OID,
+#                              value [0] EXPLICIT ANY }. Punctuation is TWO
+#                              separators: ";" between OID and ASN.1 generator,
+#                              then ":" between ASN.1 type and value, e.g.
+#                              otherName:1.3.6.1.4.1.32473.8.1;UTF8:Example
+#                              UTF8 is the ASN.1 type name (ASN1_generate_nconf),
+#                              not a charset. This ";" syntax is unlike ordinary
+#                              comma-separated type:value SAN entries; put an
+#                              otherName in its own numbered key in an @section
+#                              if values contain commas or to avoid ambiguity.
+#   email:copy                 copies emailAddress from the subject DN.
+#                              (email:move is documented in 4.1 but fails in
+#                              4.1.1; use email:copy or explicit email entries.)
+# WHY: TLS clients match requested hostnames against DNS SANs; CN is ignored
+#      by modern clients. Each IP/URI/email identity needs its matching type.
+# HOW TO ADD MULTIPLE SANS:
+#   SHORT: subjectAltName = type:value, type:value, ...
+#   LONG:  subjectAltName = @section_name, then numbered keys:
+#            DNS.1 = www.example.com
+#            DNS.2 = example.com
+#            IP.1 = 192.0.2.10
+#            otherName.1 = 1.3.6.1.4.1.32473.8.1;UTF8:Example OtherName
+#          Unnumbered duplicate keys overwrite each other (last wins); always
+#          number repeated types. Use long form for values containing commas
+#          (e.g. LDAP DN URIs) because short form splits at every comma.
+# RFC: RFC 5280 §4.2.1.6: GeneralNames ::= SEQUENCE SIZE (1..MAX) OF GeneralName.
+#      SAN MUST be present and CRITICAL if the subject DN is empty; with a
+#      non-empty subject, conforming CAs SHOULD mark it NON-critical. IP length
+#      MUST be 4 or 16 bytes; rfc822Name is a bare Mailbox; dNSName/URI IA5String.
+# Short-form examples:
+# subjectAltName = DNS:www.example.com, DNS:example.com
+# subjectAltName = DNS:www.example.com, DNS:example.com, DNS:api.example.com
+# subjectAltName = DNS:www.example.com, DNS:*.example.com
+# subjectAltName = IP:192.0.2.10, IP:2001:db8::10
+# subjectAltName = email:webmaster@example.com, URI:https://www.example.com/
+# subjectAltName = URI:spiffe://example.com/ns/default/sa/web
+# subjectAltName = RID:1.3.6.1.4.1.32473.7.1
+# subjectAltName = dirName:leaf_san_dir
+# subjectAltName = otherName:1.3.6.1.4.1.32473.8.1;UTF8:Example OtherName
+# subjectAltName = email:copy, email:webmaster@example.com
+# Long-form example with many SAN types (recommended for multiple SANs):
+# subjectAltName = @leaf_alt_names
+#
+# [leaf_alt_names]
+# DNS.1 = www.example.com
+# DNS.2 = example.com
+# DNS.3 = api.example.com
+# DNS.4 = *.example.com
+# IP.1 = 192.0.2.10
+# IP.2 = 2001:db8::10
+# email.1 = webmaster@example.com
+# email.2 = security@example.com
+# URI.1 = https://www.example.com/
+# URI.2 = ldap://ldap.example.com/CN=www,OU=Services
+# URI.3 = spiffe://example.com/ns/default/sa/web
+# RID.1 = 1.3.6.1.4.1.32473.7.1
+# dirName.1 = leaf_san_dir
+# otherName.1 = 1.3.6.1.4.1.32473.8.1;UTF8:Example OtherName
+#
+# [leaf_san_dir]
+# C = US
+# O = Example Corporation
+# OU = Web Services
+# CN = www.example.com
+
+# --- issuerAltName (IAN) ------------------------------------------------------
+# WHAT/WHY: alternative GeneralNames for the ISSUER (issuing CA), not the
+# subject. issuer:copy copies SANs from the issuer certificate. Not used for
+# path building. FORMAT: [critical? no] GeneralName[, ...]; same DNS/IP/email/
+# URI/RID/dirName/otherName syntax as SAN, plus issuer:copy (no email:copy).
+# RFC 5280 §4.2.1.7: SHOULD be non-critical. RFC 5280 §4.2.1.7 same ASN.1 as SAN.
+# issuerAltName = issuer:copy
+# issuerAltName = DNS:issuing.example.com, email:issuing-ca@example.com, URI:https://ca.example.com/
+# issuerAltName = IP:192.0.2.2
+
+# --- authorityInfoAccess (AIA) ------------------------------------------------
+# WHAT/WHY: where clients get OCSP responses (OCSP, OID 1.3.6.1.5.5.7.48.1)
+# and/or the issuer cert (caIssuers, .48.2). FORMAT: method;location,
+# method;location; location is a GeneralName, normally URI:http://...; other
+# methods caRepository (.48.5), ad_timestamping (.48.3), AD_DVCS (.48.4), OID.
+# RFC 5280 §4.2.2.1: conforming CAs MUST mark AIA NON-critical; OCSP/caIssuers
+# locations SHOULD be URI (HTTP/LDAP). Do not put CRL URLs here (use CRLDP).
+# authorityInfoAccess = OCSP;URI:http://ocsp.example.com/, caIssuers;URI:http://ca.example.com/ca.cer
+# authorityInfoAccess = OCSP;URI:http://ocsp.example.com/
+# authorityInfoAccess = caIssuers;URI:http://ca.example.com/issuing-ca.crt, caRepository;URI:http://repo.example.com/ca/
+
+# --- subjectInfoAccess (SIA) --------------------------------------------------
+# WHAT/WHY: locations about the SUBJECT (repository, TSA), mirror of AIA.
+# FORMAT: method;location, method;location (caRepository, timeStamping,
+# caIssuers, OCSP, OID). RFC 5280 §4.2.2.2: MUST be non-critical.
+# subjectInfoAccess = caRepository;URI:http://repo.example.com/ca/
+# subjectInfoAccess = caRepository;URI:http://repo.example.com/ca/, timeStamping;URI:http://tsa.example.com/
+
+# --- crlDistributionPoints ----------------------------------------------------
+# WHAT/WHY: where relying parties fetch the CRL for this certificate. FORMAT:
+# short URI:... list, or SECTION NAME WITHOUT "@" for full form. In that
+# section: fullname = URI:... (fullName) OR relativename = dn_section (section
+# name containing DN fragment), optional reasons = keyCompromise, CACompromise,
+# affiliationChanged, superseded, cessationOfOperation, certificateHold,
+# privilegeWithdrawn, AACompromise; optional CRLissuer = dirName:section.
+# RFC 5280 §4.2.1.13: SHOULD be non-critical; DistributionPoint cannot contain
+# only reasons; if issuer is also CRL issuer, omit cRLIssuer and include
+# distributionPoint; SHOULD include LDAP or HTTP URI; SHOULD NOT use
+# nameRelativeToCRLIssuer. Note the section name has NO "@" unlike SAN/policies.
+# crlDistributionPoints = URI:http://crl.example.com/sub-ca.crl
+# crlDistributionPoints = URI:http://crl1.example.com/sub-ca.crl, URI:http://crl2.example.com/sub-ca.crl
+# crlDistributionPoints = leaf_crldp_section
+# crlDistributionPoints = critical, leaf_crldp_section
+# crlDistributionPoints = leaf_crldp_relative_section
+#
+# [leaf_crldp_section]
+# fullname = URI:http://crl.example.com/sub-ca.crl
+# reasons = keyCompromise, CACompromise
+#
+# [leaf_crldp_relative_section]
+# relativename = leaf_relative_name_section
+# reasons = keyCompromise, superseded
+#
+# [leaf_relative_name_section]
+# CN = Example.com Issuing CA CRL
+
+# --- freshestCRL --------------------------------------------------------------
+# WHAT/WHY: location of the delta CRL that freshens a complete CRL.
+# FORMAT: same as crlDistributionPoints (URI list or section name without @;
+# relativename points to DN-fragment section). RFC 5280 §4.2.1.15: conforming
+# CAs MUST mark it NON-critical; must not appear in delta CRLs.
+# freshestCRL = URI:http://crl.example.com/sub-ca-delta.crl
+# freshestCRL = URI:http://crl1.example.com/sub-ca-delta.crl, URI:http://crl2.example.com/sub-ca-delta.crl
+# freshestCRL = critical, leaf_freshest_section
+#
+# [leaf_freshest_section]
+# fullname = URI:http://crl.example.com/sub-ca-delta.crl
+# reasons = keyCompromise, CACompromise
+
+# --- certificatePolicies ------------------------------------------------------
+# WHAT/WHY: policy OIDs under which the leaf is issued, optionally with CPS URI
+# and userNotice. FORMAT: OID[, OID...] or [ia5org,] OID, @policy_section.
+# policy_section: policyIdentifier = OID (numeric, or alias registered early
+# via default oid_section); CPS.n = https://... (IA5String); userNotice.n =
+# @notice_section. notice_section: explicitText = "UTF8:text" (DisplayText,
+# 1..200 chars), organization = text, noticeNumbers = 1, 2 (organization and
+# noticeNumbers must be both present or both absent). ia5org makes organization
+# IA5String. RFC 5280 §4.2.1.4 + RFC 6818 §3: policy OIDs unique; MAY be
+# critical/non-critical; explicitText SHOULD UTF8String, MUST NOT IA5String;
+# SHOULD not contain control chars and SHOULD be NFC; noticeRef SHOULD only be
+# in end-entity certs; anyPolicy qualifier rules apply.
+# certificatePolicies = 1.3.6.1.4.1.32473.2.1, 1.3.6.1.4.1.32473.2.2
+# certificatePolicies = 2.23.140.1.2.1
+# certificatePolicies = ia5org, 1.3.6.1.4.1.32473.2.2, @leaf_policy_section
+#
+# [leaf_policy_section]
+# policyIdentifier = 1.3.6.1.4.1.32473.2.1
+# CPS.1 = https://ca.example.com/cps
+# CPS.2 = https://ca.example.com/cps-v2
+# userNotice.1 = @leaf_policy_notice
+#
+# [leaf_policy_notice]
+# explicitText = "UTF8:For example.com PKI use only."
+# organization = "Example Corporation"
+# noticeNumbers = 1, 2
+
+# --- policyConstraints / policyMappings / inhibitAnyPolicy --------------------
+# WHAT/FORMAT/RFC:
+#   policyConstraints = [critical,] requireExplicitPolicy:N|inhibitPolicyMapping:N
+#     (N>=0; at least one key; RFC 5280 §4.2.1.11 MUST mark CRITICAL; MUST NOT
+#     be empty; intended for CA certs)
+#   policyMappings = [critical,] issuerOID:subjectOID[, ...]
+#     (CA-only; SHOULD critical; MUST NOT map to/from anyPolicy; RFC 5280 §4.2.1.5)
+#   inhibitAnyPolicy = [critical,] N (N>=0; RFC 5280 §4.2.1.14 MUST mark CRITICAL;
+#     used in CA certs)
+# Usually CA-only, but OpenSSL accepts them on any certificate.
+# policyConstraints = requireExplicitPolicy:3
+# policyConstraints = inhibitPolicyMapping:2
+# policyConstraints = critical, requireExplicitPolicy:0, inhibitPolicyMapping:1
+# policyMappings = 1.3.6.1.4.1.32473.2.1:1.3.6.1.4.1.32473.2.2
+# policyMappings = 1.3.6.1.4.1.32473.2.1:1.3.6.1.4.1.32473.2.2, 1.3.6.1.4.1.32473.2.3:1.3.6.1.4.1.32473.2.4
+# inhibitAnyPolicy = 2
+# inhibitAnyPolicy = 0
+
+# --- nameConstraints ----------------------------------------------------------
+# WHAT/WHY: permitted/excluded DNS/email/URI/IP/dirName namespace below a CA.
+# FORMAT: [critical,] permitted;TYPE:value, excluded;TYPE:value; IP uses
+# address/mask (8 bytes IPv4 or 32 bytes IPv6), not CIDR /N; dirName:section.
+# RFC 5280 §4.2.1.10: MUST be CA-only, MUST be CRITICAL, MUST NOT be empty;
+# minimum MUST be zero and maximum absent. Usually CA-only; OpenSSL accepts on
+# leaves but a leaf constraint has no effect on other certs.
+# nameConstraints = critical, permitted;DNS:example.com, excluded;DNS:internal.example.com
+# nameConstraints = critical, permitted;IP:192.0.2.0/255.255.255.0
+# nameConstraints = permitted;email:.example.com, excluded;email:.invalid
+# nameConstraints = critical, permitted;URI:.example.com
+
+# --- TLS Feature (must-staple) ------------------------------------------------
+# WHAT/WHY: SEQUENCE OF INTEGER TLS ExtensionType IDs; status_request=5
+# (server must staple OCSP -> Must-Staple), status_request_v2=17, or 0..65535.
+# FORMAT: tlsfeature = [critical? no] nameOrNumber[, ...]. RFC 7633 §3: SHOULD
+# NOT be marked critical (legacy clients reject). Most useful on TLS server
+# leaf certificates.
+# tlsfeature = status_request
+# tlsfeature = status_request_v2
+# tlsfeature = status_request, status_request_v2
+# tlsfeature = 5, 17
+
+# --- OCSP no-check ------------------------------------------------------------
+# WHAT/WHY/FORMAT: id-pkix-ocsp-nocheck on an OCSP responder signing cert so its
+# own revocation isn't checked recursively. OpenSSL takes placeholder 'ignored';
+# DER value must be ASN.1 NULL. RFC 6960 §4.2.2.2.1: SHOULD be non-critical;
+# value SHALL be NULL. Not for ordinary TLS server leaves.
+# noCheck = ignored
+
+# --- Proxy certificate information (RFC 3820, proxy certs only) ---------------
+# WHAT/FORMAT: language:OID|name (mandatory; id-ppl-inheritAll=.21.1 unrestricted,
+# id-ppl-independent=.21.2 independent, or custom OID), pathlen:N (>=0, max
+# proxy chain depth; absent=unlimited), policy:text:|hex:|file: (policy
+# forbidden for standard languages). A leading @section reads these keys from a
+# section. RFC 3820 §3.8: proxy cert MUST mark proxyCertInfo CRITICAL; ordinary
+# certs MUST NOT include it.
+# proxyCertInfo = critical, language:id-ppl-inheritAll
+# proxyCertInfo = critical, language:id-ppl-inheritAll, pathlen:0
+# proxyCertInfo = critical, language:id-ppl-inheritAll, pathlen:1
+# proxyCertInfo = critical, language:1.3.6.1.4.1.32473.5.1, policy:text:Example proxy policy
+# proxyCertInfo = critical, @leaf_proxy_cert_info_section
+#
+# [leaf_proxy_cert_info_section]
+# language = id-ppl-inheritAll
+# pathlen = 0
+
+# --- Deprecated Netscape extensions -------------------------------------------
+# WHAT/WHY/FORMAT: non-standard Netscape OIDs 2.16.840.1.113730.1.*; IA5String
+# display fields and nsCertType flags (client, server, email, objsign, reserved,
+# sslCA, emailCA, objCA). Legacy only; not RFC-defined; prefer BC/KU/EKU.
+# nsComment = "Example.com TLS Server"
+# nsBaseUrl = https://www.example.com/
+# nsRevocationUrl = https://ca.example.com/revocation.html
+# nsCaRevocationUrl = https://ca.example.com/sub-ca.crl
+# nsRenewalUrl = https://www.example.com/renew
+# nsCaPolicyUrl = https://ca.example.com/cp.html
+# nsSslServerName = www.example.com
+# Values for nsCertType: client, server, email, objsign, reserved, sslCA, emailCA, objCA
+# nsCertType = server, client, email
+# nsCertType = server, email
+# nsCertType = client
+
+# --- Arbitrary / private extensions -------------------------------------------
+# FORMAT: OID = [critical,] ASN1:TYPE:value | ASN1:SEQUENCE:section | DER:hex.
+# An alias from [oid_section] may be used as the key. ASN1 types: UTF8, IA5,
+# PRINTABLE, BMP, OCTET, INTEGER, BOOLEAN, OID, SEQUENCE:<section>, SET:<section>.
+# DER: is raw extnValue bytes. RFC 5280 §4.2: unknown critical extensions cause
+# relying parties to reject the cert; only mark critical when that is intended.
+# exampleExt = ASN1:UTF8String:Example private extension
+# exampleExt = critical, ASN1:UTF8String:Example private extension
+# exampleExt = ASN1:SEQUENCE:leaf_private_ext_sequence
+# 1.3.6.1.4.1.32473.3.3 = DER:0C:07:45:78:61:6D:70:6C:65
+#
+# [leaf_private_ext_sequence]
+# field1 = UTF8:field1
+# field2 = UTF8:field2
+
+###############################################################################
+# Sub-CA CRL extensions (active via crl_extensions = crl_ext under [CA_default])
+###############################################################################
+[crl_ext]
+# ACTIVE SAFE MINIMUM for RFC 5280 CRLs:
+#   authorityKeyIdentifier = keyid:always
+#     RFC 5280 §5.2.1: all CRLs MUST include AKI using the key identifier method
+#     (the CRL signer's SKI). OpenSSL 4.0 stopped adding it automatically, so
+#     it is explicit here; AKI is non-critical.
+#   CRL number: generated from crlnumber (CA_default) as non-critical X509v3 CRL
+#     Number, required by RFC 5280 §5.2.3. Keep/increment crlnumber each time.
+authorityKeyIdentifier = keyid:always
+
+# issuingDistributionPoint (IDP) appears ONLY in a CRL. WHAT: scopes CRL
+# contents (distribution point name, only-user/only-CA/only-attribute certs,
+# only some reasons, indirect CRL). WHY: partition revocation data or delegate
+# CRL signing. FORMAT: issuingDistributionPoint = critical, @section_name
+#   In section: fullname = URI:... OR relativename = dn_section (section name
+#   with DN fragment); onlyuser = TRUE|FALSE; onlyCA = TRUE|FALSE;
+#   onlysomereasons = keyCompromise, CACompromise (reason bit names);
+#   indirectCRL = TRUE|FALSE; onlyattr = TRUE|FALSE. onlyuser/onlyCA not both
+#   TRUE. RFC 5280 §5.2.5: IDP is a CRITICAL CRL extension; indirectCRL TRUE
+#   only if issuer differs from cert issuer; empty IDP not allowed.
+# Examples:
+# issuingDistributionPoint = critical, @sub_ca_idp_section
+# issuingDistributionPoint = @sub_ca_idp_relative_section
+#
+# [sub_ca_idp_section]
+# fullname = URI:http://crl.example.com/sub-ca.crl
+# indirectCRL = TRUE
+# onlysomereasons = keyCompromise, CACompromise
+#
+# [sub_ca_idp_relative_section]
+# relativename = sub_ca_relative_name_section
+# onlyCA = TRUE
+#
+# [sub_ca_relative_name_section]
+# CN = Example.com Issuing CA CRL

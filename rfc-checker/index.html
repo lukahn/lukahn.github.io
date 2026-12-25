@@ -1,0 +1,158 @@
+---
+layout: page
+title: "OpenSSL config, CSR, certificate & CRL RFC checker"
+permalink: /rfc-checker/
+---
+
+<link rel="stylesheet" href="./rfc-checker.css">
+
+<div class="rfc-checker" id="rfc-checker">
+  <p class="rfc-lede">
+    Check an OpenSSL configuration file (<code>.cnf</code>), a PKCS#10 certificate signing
+    request (CSR), an X.509 certificate, or a certificate revocation list (CRL) for common
+    RFC 5280, RFC 2986, and related profile rules. Paste the text or choose a PEM/DER file below.
+  </p>
+
+  <div class="rfc-privacy" role="note">
+    <p>
+      <strong>Private by design.</strong> Everything you enter is processed locally in this browser tab.
+      Nothing is uploaded, stored, logged, sent to a server, or shared with anyone. There are no
+      analytics, cookies, or third-party requests on this page.
+    </p>
+  </div>
+
+  <section class="rfc-examples" aria-labelledby="rfc-examples-title">
+    <h2 id="rfc-examples-title">Example configs</h2>
+    <p class="rfc-help">
+      Download one of the tested master configs, then choose it with the file picker below or open it
+      and paste its contents into the text box.
+    </p>
+    <ul class="rfc-example-list">
+      <li>
+        <a class="rfc-example-link" href="./examples/root-ca.cnf" download="root-ca.cnf">root-ca.cnf</a>
+        <span class="rfc-example-desc">Self-signed Root CA, Root CA database, Sub-CA issuance profile, and CRL extensions.</span>
+      </li>
+      <li>
+        <a class="rfc-example-link" href="./examples/sub-ca.cnf" download="sub-ca.cnf">sub-ca.cnf</a>
+        <span class="rfc-example-desc">Sub-CA CSR settings, Sub-CA database, leaf issuance profile, and CRL extensions.</span>
+      </li>
+      <li>
+        <a class="rfc-example-link" href="./examples/leaf.cnf" download="leaf.cnf">leaf.cnf</a>
+        <span class="rfc-example-desc">Leaf subject and CSR extension requests, including subjectAltName examples.</span>
+      </li>
+    </ul>
+  </section>
+
+  <form id="rfc-form" novalidate>
+    <div class="rfc-field">
+      <label for="rfc-mode">Input type</label>
+      <select id="rfc-mode" name="mode" aria-describedby="rfc-mode-help">
+        <option value="auto" selected>Auto-detect from the content</option>
+        <option value="config">OpenSSL configuration file (.cnf)</option>
+        <option value="csr">PKCS#10 certificate signing request / CSR (PEM or DER)</option>
+        <option value="certificate">X.509 certificate (PEM or DER)</option>
+        <option value="crl">Certificate revocation list / CRL (PEM or DER)</option>
+      </select>
+      <p class="rfc-help" id="rfc-mode-help">
+        Auto-detect recognises PEM certificates, CSRs, and CRLs; DER-encoded certificates, CSRs,
+        and CRLs; and OpenSSL config files with <code>[section]</code> headers. If detection is
+        ambiguous, choose the type explicitly.
+      </p>
+    </div>
+
+    <div class="rfc-field">
+      <label for="rfc-file">Choose a local file (optional)</label>
+      <input type="file" id="rfc-file" name="file"
+             accept=".cnf,.conf,.pem,.csr,.req,.p10,.crt,.cer,.crl,.der,.txt,application/x-pem-file,application/pkcs10,application/x-x509-ca-cert,application/pkix-crl,application/octet-stream"
+             aria-describedby="rfc-file-help">
+      <p class="rfc-help" id="rfc-file-help">
+        Maximum 1 MiB. The file is read by your browser only. Text files are shown in the box below;
+        binary DER files are kept in memory and not displayed.
+      </p>
+      <p class="rfc-file-status" id="rfc-file-status">No file selected.</p>
+    </div>
+
+    <div class="rfc-field">
+      <label for="rfc-text">Or paste an OpenSSL config, PEM certificate, PEM CSR, or PEM CRL</label>
+      <textarea id="rfc-text" name="input" rows="14" spellcheck="false" autocomplete="off"
+                autocapitalize="off" wrap="off" aria-describedby="rfc-text-help"></textarea>
+      <p class="rfc-help" id="rfc-text-help">
+        Maximum 1 MiB. Characters you type here stay in this page. For a binary DER file, use the
+        file picker above instead.
+      </p>
+    </div>
+
+    <div class="rfc-actions">
+      <button type="submit" id="rfc-submit">Check input</button>
+      <button type="button" id="rfc-clear">Clear</button>
+    </div>
+  </form>
+
+  <div id="rfc-status" class="rfc-status" role="status" aria-live="polite"></div>
+
+  <section id="rfc-results" class="rfc-results" aria-label="Checker results" hidden></section>
+
+  <noscript>
+    <p>
+      This checker runs entirely in your browser and needs JavaScript enabled. No data is sent
+      anywhere. The source code is available in the page's <code>rfc-checker.js</code>,
+      <code>rfc-core.js</code>, and <code>rfc-config.js</code> files.
+    </p>
+  </noscript>
+
+  <details class="rfc-help-panel">
+    <summary>What this checker covers — and what it does not</summary>
+
+    <div class="rfc-coverage">
+      <h3>Covered</h3>
+      <ul>
+        <li><strong>OpenSSL configs:</strong> parses the active (uncommented) configuration, including
+          variable expansion, section references, DN attributes, CA policy settings, and the extension
+          encodings this project documents. It checks things such as criticality rules, required
+          issuer/subject key identifiers, SAN <code>otherName</code> semicolon format, section-reference
+          syntax, path-length constraints, and policy qualifier encodings.</li>
+        <li><strong>CSRs (PKCS#10):</strong> strict DER parsing of <code>CertificationRequest</code>;
+          version v1, subject DN, SubjectPublicKeyInfo, signatureAlgorithm and signature BIT STRING;
+          PKCS#9 attributes including <code>extensionRequest</code>, <code>challengePassword</code>,
+          and <code>unstructuredName</code>; and requested-extension syntax/criticality rules shared
+          with the certificate checker. Missing CA-supplied extensions such as AKI or SKI are not
+          treated as CSR failures.</li>
+        <li><strong>Certificates:</strong> strict DER parsing of v1/v2/v3 certificates; signature
+          algorithm consistency; serial and validity encodings; subject/issuer structure; public-key
+          algorithm recognition (including RSA, EC, EdDSA, ML-DSA and SLH-DSA); and extension
+          criticality, structure, and profile rules for basicConstraints, keyUsage, EKU, SAN, IAN,
+          SKI, AKI, AIA, SIA, CRL distribution points, freshestCRL, certificatePolicies, nameConstraints,
+          policyConstraints, policyMappings, inhibitAnyPolicy, tlsfeature, noCheck and proxyCertInfo.</li>
+        <li><strong>CRLs:</strong> strict DER parsing of v1/v2 CRLs; signature algorithm consistency;
+          thisUpdate/nextUpdate ordering and time encoding; revoked-entry structure; and CRL/entry
+          extensions including required AKI, CRL Number, issuingDistributionPoint, deltaCRLIndicator,
+          freshestCRL and reason codes.</li>
+      </ul>
+    </div>
+
+    <div class="rfc-limits">
+      <h3>Not covered</h3>
+      <ul>
+        <li>Cryptographic signature verification, CSR proof-of-possession, trust-anchor selection, or certification-path validation.</li>
+        <li>Name-constraints path processing, policy-tree evaluation, issuing-CA policy decisions for CSRs, or certificate/CRL revocation checking.</li>
+        <li>Running OpenSSL or executing config directives. Config checks inspect active text only;
+          commented-out examples are intentionally ignored, and <code>.include</code> directives or
+          external <code>oid_file</code> files are noted but not loaded. CSR checks cover PKCS#10
+          <code>CERTIFICATE REQUEST</code>/<code>NEW CERTIFICATE REQUEST</code> PEM blocks and raw
+          DER, not encrypted or proprietary CSR formats.</li>
+        <li>Checking that a config's key material exists, matches a certificate, or is a valid key type.</li>
+        <li>Non-RFC 5280 profiles, CA/Browser Forum Baseline Requirements, or proprietary extensions not
+          listed above.</li>
+      </ul>
+      <p>
+        A clean result means no failures were found in the rules that were checked. It is not a
+        certification, a full security audit, or a guarantee of RFC compliance. Reports list their
+        own limitations and coverage for each run.
+      </p>
+    </div>
+  </details>
+</div>
+
+<script src="./rfc-core.js" defer></script>
+<script src="./rfc-config.js" defer></script>
+<script src="./rfc-checker.js" defer></script>
