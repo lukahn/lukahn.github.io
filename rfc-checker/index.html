@@ -34,21 +34,21 @@ permalink: /rfc-checker/
           <a class="rfc-example-link" href="./examples/root-ca.cnf.txt">View root-ca.cnf</a>
           <a class="rfc-example-download" href="./examples/root-ca.cnf" download="root-ca.cnf">Download .cnf</a>
         </div>
-        <span class="rfc-example-desc">Self-signed Root CA, Root CA database, Sub-CA issuance profile, and CRL extensions.</span>
+        <p class="rfc-example-desc">Self-signed Root CA, Root CA database, Sub-CA issuance profile, and CRL extensions.</p>
       </li>
       <li>
         <div class="rfc-example-actions">
           <a class="rfc-example-link" href="./examples/sub-ca.cnf.txt">View sub-ca.cnf</a>
           <a class="rfc-example-download" href="./examples/sub-ca.cnf" download="sub-ca.cnf">Download .cnf</a>
         </div>
-        <span class="rfc-example-desc">Sub-CA CSR settings, Sub-CA database, leaf issuance profile, and CRL extensions.</span>
+        <p class="rfc-example-desc">Sub-CA CSR settings, Sub-CA database, leaf issuance profile, and CRL extensions.</p>
       </li>
       <li>
         <div class="rfc-example-actions">
           <a class="rfc-example-link" href="./examples/leaf.cnf.txt">View leaf.cnf</a>
           <a class="rfc-example-download" href="./examples/leaf.cnf" download="leaf.cnf">Download .cnf</a>
         </div>
-        <span class="rfc-example-desc">Leaf subject and CSR extension requests, including subjectAltName examples.</span>
+        <p class="rfc-example-desc">Leaf subject and CSR extension requests, including subjectAltName examples.</p>
       </li>
     </ul>
   </section>
@@ -76,8 +76,8 @@ permalink: /rfc-checker/
              accept=".cnf,.conf,.pem,.csr,.req,.p10,.crt,.cer,.crl,.der,.txt,application/x-pem-file,application/pkcs10,application/x-x509-ca-cert,application/pkix-crl,application/octet-stream"
              aria-describedby="rfc-file-help">
       <p class="rfc-help" id="rfc-file-help">
-        Maximum 1 MiB. The file is read by your browser only. Text files are shown in the box below;
-        binary DER files are kept in memory and not displayed.
+        Local processing limit: 1 MiB (not an upload limit — the file never leaves your browser).
+        Text files are shown in the box below; binary DER files are kept in memory and not displayed.
       </p>
       <p class="rfc-file-status" id="rfc-file-status">No file selected.</p>
     </div>
@@ -87,8 +87,8 @@ permalink: /rfc-checker/
       <textarea id="rfc-text" name="input" rows="14" spellcheck="false" autocomplete="off"
                 autocapitalize="off" wrap="off" aria-describedby="rfc-text-help"></textarea>
       <p class="rfc-help" id="rfc-text-help">
-        Maximum 1 MiB. Characters you type here stay in this page. For a binary DER file, use the
-        file picker above instead.
+        Local processing limit: 1 MiB for pasted or loaded text. Characters you type here stay in
+        this page. For a binary DER file, use the file picker above instead.
       </p>
     </div>
 
