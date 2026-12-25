@@ -190,6 +190,24 @@ html[data-theme="light"] .rfc-checker {
   gap: 0.35rem 0.75rem;
 }
 
+.rfc-example-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.85rem;
+}
+
+.rfc-example-download {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.75rem;
+  padding: 0.35rem 0.25rem;
+  color: var(--rfc-accent);
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
+}
+
 .rfc-example-link {
   display: inline-flex;
   align-items: center;

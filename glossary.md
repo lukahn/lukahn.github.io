@@ -22,6 +22,16 @@ This page defines technical terms and abbreviations used across the site.
 ## Security and networking
 
 - **OpenSSL** — a toolkit implementing the SSL and TLS protocols, used to create and manage certificates and connections.
+- **CA** — Certificate Authority, an entity that signs and issues certificates.
+- **PKI** — Public Key Infrastructure, the people, processes, and systems that issue and manage certificates and keys.
+- **X.509** — the standard format and profile for public-key certificates and CRLs.
+- **AKI** — Authority Key Identifier, a certificate or CRL extension identifying the public key of the issuing CA.
+- **SKI** — Subject Key Identifier, a certificate extension identifying the certificate's own public key.
+- **OID** — Object Identifier, a dotted number naming an algorithm, attribute, extension, or policy.
+- **RFC** — Request for Comments, a numbered specification published by the IETF; RFC 5280 defines the X.509 certificate and CRL profile.
+- **PKCS#10** — the standard syntax for a Certificate Signing Request (CSR).
+- **ML-DSA** — Module-Lattice-Based Digital Signature Algorithm, a post-quantum signature scheme standardised by NIST.
+- **EdDSA** — Edwards-curve Digital Signature Algorithm, used by Ed25519 and Ed448 signatures.
 - **SSL** — Secure Sockets Layer, an older protocol for encrypting network traffic.
 - **TLS** — Transport Layer Security, the successor to SSL.
 - **VPN** — Virtual Private Network, a service that routes your traffic through an encrypted tunnel.

@@ -24,20 +24,30 @@ permalink: /rfc-checker/
   <section class="rfc-examples" aria-labelledby="rfc-examples-title">
     <h2 id="rfc-examples-title">Example configs</h2>
     <p class="rfc-help">
-      Download one of the tested master configs, then choose it with the file picker below or open it
-      and paste its contents into the text box.
+      View a tested master config directly in your browser as plain text, or download the
+      <code>.cnf</code> file to use with OpenSSL. After viewing a config, copy its contents into the
+      text box below; after downloading it, choose it with the file picker.
     </p>
     <ul class="rfc-example-list">
       <li>
-        <a class="rfc-example-link" href="./examples/root-ca.cnf" download="root-ca.cnf">root-ca.cnf</a>
+        <div class="rfc-example-actions">
+          <a class="rfc-example-link" href="./examples/root-ca.cnf.txt">View root-ca.cnf</a>
+          <a class="rfc-example-download" href="./examples/root-ca.cnf" download="root-ca.cnf">Download .cnf</a>
+        </div>
         <span class="rfc-example-desc">Self-signed Root CA, Root CA database, Sub-CA issuance profile, and CRL extensions.</span>
       </li>
       <li>
-        <a class="rfc-example-link" href="./examples/sub-ca.cnf" download="sub-ca.cnf">sub-ca.cnf</a>
+        <div class="rfc-example-actions">
+          <a class="rfc-example-link" href="./examples/sub-ca.cnf.txt">View sub-ca.cnf</a>
+          <a class="rfc-example-download" href="./examples/sub-ca.cnf" download="sub-ca.cnf">Download .cnf</a>
+        </div>
         <span class="rfc-example-desc">Sub-CA CSR settings, Sub-CA database, leaf issuance profile, and CRL extensions.</span>
       </li>
       <li>
-        <a class="rfc-example-link" href="./examples/leaf.cnf" download="leaf.cnf">leaf.cnf</a>
+        <div class="rfc-example-actions">
+          <a class="rfc-example-link" href="./examples/leaf.cnf.txt">View leaf.cnf</a>
+          <a class="rfc-example-download" href="./examples/leaf.cnf" download="leaf.cnf">Download .cnf</a>
+        </div>
         <span class="rfc-example-desc">Leaf subject and CSR extension requests, including subjectAltName examples.</span>
       </li>
     </ul>
